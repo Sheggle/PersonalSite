@@ -15,7 +15,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable, List, Optional
 
-from .pattern_finder import is_asura, series_url_for
+from .pattern_finder import is_ravenscans, series_url_for
 
 logger = logging.getLogger(__name__)
 
@@ -59,10 +59,11 @@ class TrackingState:
         # that only work via redirect. Pin them to the canonical page.
         changed = False
         for slug, info in state.items():
-            if is_asura(info.get('series_url') or ''):
+            url = info.get('series_url') or ''
+            if not is_ravenscans(url):
                 continue
             canonical = series_url_for(slug)
-            if info.get('series_url') != canonical:
+            if url != canonical:
                 info['series_url'] = canonical
                 changed = True
         if changed:

@@ -1,4 +1,4 @@
-"""Scraper for ravenscans and asurascans.
+"""Scraper for ravenscans, asurascans, and mgeko.
 
 Ravenscans serves from ravenscans.org behind a Cloudflare managed challenge.
 Patchright clears it in headed Chrome under Xvfb, then the clearance cookie and
@@ -29,6 +29,17 @@ in which every value is wrapped as `[type, value]`.
   chapter page  https://asurascans.com/comics/<slug>-<hash>/chapter/<n>
       `ChapterReader` island: `pages` with a `url` each, in reading order.
       Its CDN answers 403 to a request carrying another site's Referer.
+
+Mgeko serves unchallenged HTML:
+
+  chapter list  https://www.mgeko.cc/manga/<slug>/all-chapters/
+      `<li data-chapterno=...>` items with `<a href="/reader/en/...">` and
+      `<strong class="chapter-title"> 203-eng-li </strong>`.
+
+  chapter page  https://www.mgeko.cc/reader/en/<chapter-slug>/
+      Page images are `<img>` tags inside `id="chapter-reader"` (excluding the
+      trailing `credits-mgeko.png` banner). Images live on external CDN hosts
+      (e.g. `imgsrv5.com`), so requests carry `Referer: https://www.mgeko.cc/`.
 """
 
 import asyncio
@@ -39,17 +50,18 @@ import re
 import time
 from pathlib import Path
 from typing import Dict, List, Optional
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 
 import httpx
 
 from .cloudflare import fetch_with_clearance
-from .pattern_finder import is_asura
+from .pattern_finder import is_asura, is_mgeko
 
 logger = logging.getLogger(__name__)
 
 RAVENSCANS_HOME = 'https://ravenscans.org/'
 ASURA_HOME = 'https://asurascans.com/'
+MGEKO_HOME = 'https://www.mgeko.cc/'
 # What a browser sends when navigating. Asura challenges a page request that
 # arrives with httpx's default `Accept: */*`, clearance cookie or not, and
 # serves the same request unchallenged with this header. Without it Chrome
@@ -65,6 +77,13 @@ CHAPTER_LI_RE = re.compile(r'<li[^>]*\bdata-num="([^"]+)"[^>]*>')
 HREF_RE = re.compile(r'<a[^>]+href="([^"]+)"')
 
 TS_READER_RE = re.compile(r'ts_reader\.run\((\{.*?\})\);', re.S)
+
+MGEKO_LI_RE = re.compile(r'<li[^>]*\bdata-chapterno="[^"]*"[^>]*>(.*?)</li>', re.S)
+MGEKO_TITLE_RE = re.compile(r'class="chapter-title"[^>]*>([^<]+)<')
+MGEKO_NUM_RE = re.compile(r'^(\d+)(?:[.-](\d+))?')
+MGEKO_READER_RE = re.compile(r'id="chapter-reader"[^>]*>(.*?)</section>', re.S)
+IMG_TAG_RE = re.compile(r'<img\b[^>]*>', re.I)
+IMG_SRC_RE = re.compile(r'\b(?:src|data-src)="([^"]+)"', re.I)
 
 REQUEST_TIMEOUT_S = 30
 # Images get a tighter deadline than pages. A CDN node whose origin is down
@@ -181,6 +200,58 @@ def parse_asura_chapter_images(html: str) -> List[str]:
     return images
 
 
+def parse_mgeko_chapter_list(html: str) -> List[dict]:
+    """Extract `[{'number': '66.1', 'url': ...}, ...]` from an mgeko all-chapters page."""
+    seen, chapters = set(), []
+    for m in MGEKO_LI_RE.finditer(html):
+        block = m.group(1)
+        href_m = HREF_RE.search(block)
+        title_m = MGEKO_TITLE_RE.search(block)
+        if not href_m or not title_m:
+            continue
+        href = href_m.group(1).strip()
+        if '/reader/' not in href:
+            continue
+        num_m = MGEKO_NUM_RE.match(title_m.group(1).strip())
+        if not num_m:
+            continue
+        num = f"{num_m.group(1)}.{num_m.group(2)}" if num_m.group(2) else num_m.group(1)
+        if num in seen:
+            continue
+        seen.add(num)
+        chapters.append({'number': num, 'url': urljoin(MGEKO_HOME, href)})
+    return chapters
+
+
+def parse_mgeko_chapter_images(html: str) -> List[str]:
+    """Extract page image URLs from an mgeko chapter page's `#chapter-reader`."""
+    reader_m = MGEKO_READER_RE.search(html)
+    if not reader_m:
+        raise RuntimeError("no chapter-reader section on mgeko page")
+    images = []
+    for tag in IMG_TAG_RE.findall(reader_m.group(1)):
+        if 'credits-mgeko' in tag.lower() or 'mgeko credits' in tag.lower():
+            continue
+        src_m = IMG_SRC_RE.search(tag)
+        if not src_m:
+            continue
+        url = html_lib.unescape(src_m.group(1).strip())
+        if not url.startswith(('http://', 'https://')):
+            continue
+        images.append(url)
+    if not images:
+        raise RuntimeError("mgeko chapter page carries no images")
+    return images
+
+
+def _referer_for(url: str) -> str:
+    if is_asura(url):
+        return ASURA_HOME
+    if is_mgeko(url):
+        return MGEKO_HOME
+    return RAVENSCANS_HOME
+
+
 def _is_cloudflare_challenge(response: httpx.Response) -> bool:
     return response.status_code in (403, 503) and (
         response.headers.get('cf-mitigated') == 'challenge'
@@ -232,8 +303,7 @@ class RavenScraper:
 
     async def _get(self, url: str, **kwargs) -> httpx.Response:
         # Each source only serves its own pages and images to its own Referer.
-        referer = ASURA_HOME if is_asura(url) else RAVENSCANS_HOME
-        headers = {'Referer': referer, **kwargs.pop('headers', {})}
+        headers = {'Referer': _referer_for(url), **kwargs.pop('headers', {})}
         return await self._get_client().get(url, headers=headers, **kwargs)
 
     async def _get_text(self, url: str) -> str:
@@ -264,20 +334,26 @@ class RavenScraper:
             return html
 
     async def scrape_chapter_list(self, series_url: str) -> List[dict]:
-        html = await self._get_text(series_url)
-        if is_asura(series_url):
+        if is_mgeko(series_url):
+            list_url = f"{series_url.rstrip('/')}/all-chapters/"
+            html = await self._get_text(list_url)
+            chapters = parse_mgeko_chapter_list(html)
+        elif is_asura(series_url):
+            html = await self._get_text(series_url)
             chapters = parse_asura_chapter_list(html, series_url)
         else:
+            html = await self._get_text(series_url)
             chapters = parse_chapter_list(html)
         if not chapters:
             raise RuntimeError(f"no chapters parsed from {series_url}")
         return chapters
 
-    async def _fetch_image(self, url: str) -> bytes:
+    async def _fetch_image(self, url: str, referer: Optional[str] = None) -> bytes:
         last_err: Optional[Exception] = None
+        extra_headers = {'Referer': referer} if referer else {}
         for attempt in range(1, IMAGE_ATTEMPTS + 1):
             try:
-                r = await self._get(url, timeout=IMAGE_TIMEOUT_S)
+                r = await self._get(url, timeout=IMAGE_TIMEOUT_S, headers=extra_headers)
                 r.raise_for_status()
                 if not r.content:
                     raise RuntimeError(f"empty body for {url}")
@@ -307,7 +383,13 @@ class RavenScraper:
         already on disk so an interrupted chapter resumes instead of
         restarting. Returns the total page count of the chapter."""
         html = await self._get_text(chapter_url)
-        urls = (parse_asura_chapter_images if is_asura(chapter_url) else parse_chapter_images)(html)
+        if is_asura(chapter_url):
+            urls = parse_asura_chapter_images(html)
+        elif is_mgeko(chapter_url):
+            urls = parse_mgeko_chapter_images(html)
+        else:
+            urls = parse_chapter_images(html)
+        referer = _referer_for(chapter_url)
 
         hosts = {urlparse(u).netloc for u in urls}
         down = self._hosts_down(hosts)
@@ -340,7 +422,7 @@ class RavenScraper:
                 async with sem:
                     if failures:  # may have waited a long time for the slot
                         return
-                    data = await self._fetch_image(u)
+                    data = await self._fetch_image(u, referer=referer)
                     fetched += 1
                 # A failed write must not leave a nonempty partial page that
                 # the next pass mistakes for a successfully downloaded image.

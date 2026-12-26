@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """URL parsing + chapter list cache for RipRaven.
 
-Two sources, each accepted as a chapter URL or as the series page itself:
+Three sources, each accepted as a series page (and chapter URLs where the
+source carries the series slug in the chapter path):
 
   https://ravenscans.org/city-of-sins-chapter-1/               chapter
   https://ravenscans.net/series/city-of-sins/chapter-524502/   chapter, older
@@ -9,6 +10,9 @@ Two sources, each accepted as a chapter URL or as the series page itself:
 
   https://asurascans.com/comics/damn-reincarnation-7de80a82/chapter/1   chapter
   https://asurascans.com/comics/damn-reincarnation-7de80a82             series
+
+  https://www.mgeko.cc/manga/martial-arts-reigns-jello/                 series
+  https://www.mgeko.cc/manga/martial-arts-reigns-jello/all-chapters/    series
 
 The older ravenscans shape carries an opaque post id where the current one
 carries the chapter number, so `chapter_num` is None for it, as it is for a
@@ -33,10 +37,19 @@ SERIES_URL_RE = re.compile(r'^/(?:manga|series)/([^/]+)/?$')
 # Asura appends a short hash to the series slug (`damn-reincarnation-7de80a82`).
 # The page only resolves with it, but it is noise in a series name.
 ASURA_URL_RE = re.compile(r'^/comics/(([^/]+?)(?:-[0-9a-f]{8})?)(?:/chapter/([^/]+))?/?$')
+MGEKO_SERIES_URL_RE = re.compile(r'^/manga/([^/]+)(?:/all-chapters)?/?$')
+
+
+def is_ravenscans(url: str) -> bool:
+    return (urlparse(url).hostname or '').endswith(('ravenscans.org', 'ravenscans.net'))
 
 
 def is_asura(url: str) -> bool:
     return (urlparse(url).hostname or '').endswith('asurascans.com')
+
+
+def is_mgeko(url: str) -> bool:
+    return (urlparse(url).hostname or '').endswith('mgeko.cc')
 
 
 def series_url_for(series_slug: str) -> str:
@@ -48,11 +61,11 @@ def series_url_for(series_slug: str) -> str:
 
 def parse_source_url(url: str) -> Optional[dict]:
     """Extract series slug (+ chapter number where the URL carries one) from a
-    chapter or series URL of either source.
+    chapter or series URL of a supported source.
 
     Returns ``{'series_slug': 'city-of-sins', 'series_name': 'City_Of_Sins',
     'chapter_num': '1', 'series_url': 'https://ravenscans.org/manga/city-of-sins/'}``
-    or None if the URL is neither.
+    or None if the URL is not a supported source.
 
     Ravenscans URLs spell fractional chapters in hyphen form (``chapter-1-1``
     for 1.1).
@@ -66,7 +79,13 @@ def parse_source_url(url: str) -> Optional[dict]:
         series_slug = m.group(2)
         chapter_num = m.group(3)
         series_url = f"https://asurascans.com/comics/{m.group(1)}"
-    else:
+    elif is_mgeko(url):
+        m = MGEKO_SERIES_URL_RE.match(path)
+        if not m:
+            return None
+        series_slug = m.group(1)
+        series_url = f"https://www.mgeko.cc/manga/{series_slug}/"
+    elif is_ravenscans(url):
         m = CHAPTER_URL_RE.match(path) or SERIES_URL_RE.match(path)
         if m:
             series_slug = m.group(1)
@@ -77,6 +96,8 @@ def parse_source_url(url: str) -> Optional[dict]:
             series_slug = m.group(1)
             chapter_num = m.group(2).replace('-', '.')
         series_url = series_url_for(series_slug)
+    else:
+        return None
     return {
         'series_slug': series_slug,
         'series_name': series_slug.replace('-', '_').title().replace(' ', '_'),

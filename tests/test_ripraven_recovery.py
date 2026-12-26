@@ -101,6 +101,26 @@ class DownloadRecoveryTests(unittest.IsolatedAsyncioTestCase):
         marker.write_text(json.dumps(record))
         self.assertTrue(chapter_is_shelved(self.directory))
 
+    async def test_worker_refreshes_chapter_list_when_source_changes(self):
+        cache = Mock()
+        cache.is_stale.return_value = False
+        cache.get_series_url.return_value = 'https://ravenscans.org/manga/series/'
+        cache.get_chapters.return_value = []
+        self.scraper.scrape_chapter_list = AsyncMock(
+            return_value=[{'number': '1', 'url': 'https://www.mgeko.cc/reader/en/series-chapter-1-eng-li/'}],
+        )
+        done = await _one_series(
+            self.scraper,
+            {'series_name': 'Series', 'series_url': 'https://www.mgeko.cc/manga/series/'},
+            cache,
+            Path(self.tmp.name),
+            lambda *_: True,
+            Mock(),
+        )
+        self.assertEqual(done, 1)
+        self.scraper.scrape_chapter_list.assert_awaited_once_with('https://www.mgeko.cc/manga/series/')
+        cache.set_chapters.assert_called_once()
+
 
 if __name__ == '__main__':
     unittest.main()

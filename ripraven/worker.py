@@ -116,10 +116,15 @@ async def _one_series(scraper: RavenScraper,
     series_name = info['series_name']
     done = 0
 
-    if chapter_cache.is_stale(series_name, CHAPTER_LIST_TTL_S):
+    series_url = info.get('series_url')
+    cached_url = chapter_cache.get_series_url(series_name)
+    if (
+        chapter_cache.is_stale(series_name, CHAPTER_LIST_TTL_S)
+        or (series_url and cached_url and cached_url != series_url)
+    ):
         logger.info("📚 scraping chapter list for %s", series_name)
-        new = await scraper.scrape_chapter_list(info['series_url'])
-        chapter_cache.set_chapters(series_name, new, info['series_url'])
+        new = await scraper.scrape_chapter_list(series_url)
+        chapter_cache.set_chapters(series_name, new, series_url)
         logger.info("📚 cached %d chapters for %s", len(new), series_name)
         done += 1
 

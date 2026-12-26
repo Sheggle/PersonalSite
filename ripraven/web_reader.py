@@ -290,7 +290,7 @@ class RipRavenAPI:
             if not parsed:
                 raise HTTPException(
                     status_code=400,
-                    detail="URL must be a series or chapter page on ravenscans.org or asurascans.com",
+                    detail="URL must be a series or chapter page on ravenscans.org, asurascans.com, or mgeko.cc",
                 )
             self.tracking.add(
                 series_slug=parsed['series_slug'],
@@ -397,6 +397,7 @@ class RipRavenAPI:
                 saved += 1
 
             (chapter_dir / COMPLETION_MARKER).write_text(datetime.now().isoformat())
+            (chapter_dir / "failed").unlink(missing_ok=True)
             self.series_index.update_chapter(
                 series_name, f"chapter_{chapter_num}", chapter_dir,
             )
