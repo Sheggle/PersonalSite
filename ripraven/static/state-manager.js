@@ -11,6 +11,7 @@ const StateManager = {
     recentChapters: [],
     chaptersData: [],
     pendingNavigation: null,
+    eagerLoadedKey: null,
 
     /**
      * Initialize the state manager
@@ -130,6 +131,30 @@ const StateManager = {
         this.tryProcessPendingNavigation();
     },
 
+    /**
+     * Begin fetching the URL-requested chapter immediately on page load,
+     * before /api/ripraven/series finishes downloading.
+     */
+    startEagerNavigation: async function() {
+        if (!this.pendingNavigation) {
+            return;
+        }
+        const { requestedSeries, requestedChapter, options } = this.pendingNavigation;
+        const chapterName = `chapter_${requestedChapter}`;
+
+        if (window.RipRaven.NavigationManager) {
+            window.RipRaven.NavigationManager.setHistoryMode(options.historyMode || 'replace');
+        }
+
+        this.setCurrentSeries(requestedSeries);
+        this.setCurrentChapter(chapterName);
+        this.eagerLoadedKey = `${requestedSeries.toLowerCase()}::${chapterName}`;
+
+        if (window.RipRaven.UIController) {
+            await window.RipRaven.UIController.loadChapter();
+        }
+    },
+
     tryProcessPendingNavigation: function() {
         if (!this.pendingNavigation) {
             return;
@@ -166,6 +191,10 @@ const StateManager = {
         this.setCurrentSeries(seriesInfo.name);
         this.setCurrentChapter(chapterName);
 
+        const navKey = `${seriesInfo.name.toLowerCase()}::${chapterName}`;
+        const alreadyLoaded = this.eagerLoadedKey === navKey;
+        this.eagerLoadedKey = null;
+
         // Notify UI controller about navigation (avoid circular calls)
         if (window.RipRaven.UIController) {
             // Set the select values directly without triggering events
@@ -183,8 +212,10 @@ const StateManager = {
                 chapterSelect.value = chapterName;
             }
 
-            // Load the chapter
-            window.RipRaven.UIController.loadChapter();
+            // Load the chapter unless eager navigation already loaded it
+            if (!alreadyLoaded) {
+                window.RipRaven.UIController.loadChapter();
+            }
         }
 
         this.pendingNavigation = null;

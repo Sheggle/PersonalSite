@@ -37,11 +37,16 @@ class ComicReader {
      */
     async initialize() {
         try {
-            // Load initial data
-            await this.loadSeries();
-            await this.loadRecent();
+            // Start loading the URL-requested chapter immediately without
+            // waiting for the full catalog JSON to finish downloading.
+            const eagerLoad = window.RipRaven.StateManager.startEagerNavigation();
 
-            // URL-based navigation is already handled by StateManager.init()
+            // Load catalog and recent chapters in parallel in the background.
+            await Promise.all([
+                eagerLoad,
+                this.loadSeries(),
+                this.loadRecent(),
+            ]);
         } catch (error) {
             console.error('Error initializing ComicReader:', error);
             window.RipRaven.UIController.updateStatus('Error initializing application');

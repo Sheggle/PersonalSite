@@ -366,6 +366,8 @@
 
           emptyState.style.display = 'none';
 
+          const gridFrag = document.createDocumentFragment();
+
           series.forEach((item) => {
             const resume = resumeMap.get(item.name) || null;
             const encodedSeries = encodeURIComponent(item.name);
@@ -399,33 +401,45 @@
             selectWrap.className = 'select-wrapper';
             const selector = document.createElement('select');
             selector.innerHTML = '<option value="">Jump to chapter…</option>';
-            item.chapters.forEach((chapter) => {
-              const chapterStr = String(chapter.name).replace('chapter_', '');
-              const chapterNum = parseFloat(chapterStr);
-              if (!Number.isFinite(chapterNum) || chapterNum < 0) {
-                return;
-              }
-              const option = document.createElement('option');
-              // Use string value to preserve fractional chapters (1.1, 1.2, etc.)
-              option.value = chapterStr;
-              option.textContent = `Chapter ${chapterStr}`;
-              selector.appendChild(option);
-            });
+            // Populate chapter options lazily on first interaction so initial
+            // page load does not build 15k+ <option> nodes across all series.
+            let populated = false;
+            const ensurePopulated = () => {
+              if (populated) return;
+              populated = true;
+              const optFrag = document.createDocumentFragment();
+              item.chapters.forEach((chapter) => {
+                const chapterStr = String(chapter.name).replace('chapter_', '');
+                const chapterNum = parseFloat(chapterStr);
+                if (!Number.isFinite(chapterNum) || chapterNum < 0) {
+                  return;
+                }
+                const option = document.createElement('option');
+                option.value = chapterStr;
+                option.textContent = `Chapter ${chapterStr}`;
+                optFrag.appendChild(option);
+              });
+              selector.appendChild(optFrag);
+            };
+            selector.addEventListener('pointerdown', ensurePopulated);
+            selector.addEventListener('touchstart', ensurePopulated, { passive: true });
+            selector.addEventListener('focus', ensurePopulated);
             selector.addEventListener('change', (event) => {
               const chapterStr = event.target.value;
               const chapterNum = parseFloat(chapterStr);
               if (!chapterStr || !Number.isFinite(chapterNum)) {
                 return;
               }
-              // Use string value to preserve fractional chapters in URL
               window.location.href = `/ripraven/${encodedSeries}?chapter=${chapterStr}`;
             });
             selectWrap.appendChild(selector);
             actions.appendChild(selectWrap);
 
             card.appendChild(actions);
-            grid.appendChild(card);
+            gridFrag.appendChild(card);
           });
+
+          grid.appendChild(gridFrag);
         } catch (error) {
           console.error('Error loading series:', error);
           emptyState.style.display = '';
@@ -564,10 +578,10 @@
             statusDiv.textContent = `✅ ${result.message}`;
             statusDiv.style.color = "#4caf50";
             urlInput.value = "";
+            loadSeries();
+            loadTracked();
+            startTrackingPoll();
             setTimeout(() => {
-              loadSeries();
-              loadTracked();
-              startTrackingPoll();
               statusDiv.textContent = "";
             }, 3000);
           } else {
@@ -580,7 +594,7 @@
           statusDiv.style.color = "#ff6b6b";
         } finally {
           importBtn.disabled = false;
-          importBtn.textContent = "Import";
+          importBtn.textContent = "Track";
         }
       }
 

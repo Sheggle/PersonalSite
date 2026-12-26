@@ -12,6 +12,7 @@ server.
 import asyncio
 import json
 import logging
+import os
 import re
 from datetime import datetime
 from importlib import resources
@@ -20,7 +21,7 @@ from typing import Dict, List, Optional
 from urllib.parse import urlparse
 
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse, Response
 from pydantic import BaseModel
 
 from .pattern_finder import ChapterListCache, parse_source_url
@@ -116,6 +117,7 @@ class RipRavenAPI:
         # walks the (SSHFS-backed) downloads tree on the hot path. Writers
         # update entries in place; readers serve from RAM.
         self.series_index = SeriesIndex(data_dir, self.downloads_dir)
+        self._series_json_cache: Optional[tuple[int, bytes]] = None
 
         self.reader_template, self.home_template = self._load_templates()
         self.router = APIRouter()
@@ -252,10 +254,13 @@ class RipRavenAPI:
             response.headers["Cache-Control"] = "no-cache, must-revalidate"
             return response
 
-        @self.router.get("/series", response_model=List[SeriesInfo])
-        async def get_series():
+        @self.router.get("/series")
+        def get_series():
             try:
-                return self.scan_series()
+                return Response(
+                    content=self.series_json_bytes(),
+                    media_type="application/json",
+                )
             except Exception as e:
                 raise HTTPException(status_code=500, detail=str(e))
 
@@ -416,37 +421,39 @@ class RipRavenAPI:
             response_model=InfiniteChaptersResponse,
         )
         def get_infinite_chapters(series_name: str, current_chapter: str):
+            resolved_series = self._resolve_series_name(series_name)
             chapters_data: list[InfiniteChapterData] = []
             total_pages = 0
             download_status: dict[str, str] = {}
 
-            chapters_to_load = self.get_next_local_chapters(series_name, current_chapter, count=2)
+            chapters_to_load = self.get_next_local_chapters(resolved_series, current_chapter, count=2)
             for chapter_name in chapters_to_load:
                 chapter_num = self.extract_chapter_num_from_name(chapter_name)
-                status = self._chapter_status(series_name, chapter_num)
-                if not status["exists"]:
+                chapter_path = self.downloads_dir / resolved_series / chapter_name
+                try:
+                    image_files, has_text, is_complete = self._scan_chapter_files(chapter_path)
+                except FileNotFoundError:
                     download_status[chapter_name] = "not_available"
                     continue
-                try:
-                    images = self.get_chapter_images(series_name, chapter_name)
                 except Exception:
                     logger.exception("❌ Error loading chapter %s", chapter_num)
                     download_status[chapter_name] = "error"
                     continue
-                text_file = self.downloads_dir / series_name / chapter_name / TEXT_FILE
+                images = [f"image/{resolved_series}/{chapter_name}/{f}" for f in image_files]
+                text = (chapter_path / TEXT_FILE).read_text(encoding="utf-8") if has_text else None
                 chapters_data.append(InfiniteChapterData(
                     chapter_num=chapter_num,
                     chapter_name=chapter_name,
                     images=images,
-                    text=text_file.read_text(encoding="utf-8") if text_file.exists() else None,
+                    text=text,
                     page_count=len(images),
-                    is_complete=status["complete"],
+                    is_complete=is_complete,
                 ))
                 total_pages += len(images)
-                download_status[chapter_name] = "complete" if status["complete"] else "incomplete"
+                download_status[chapter_name] = "complete" if is_complete else "incomplete"
 
             return InfiniteChaptersResponse(
-                series=series_name,
+                series=resolved_series,
                 current_chapter=current_chapter,
                 chapters=chapters_data,
                 total_pages=total_pages,
@@ -458,7 +465,7 @@ class RipRavenAPI:
             image_path = self.downloads_dir / series_name / chapter_name / image_name
             if not image_path.exists():
                 raise HTTPException(status_code=404, detail="Image not found")
-            return FileResponse(image_path)
+            return FileResponse(image_path, headers={"Cache-Control": "public, max-age=86400"})
 
         # Catch-all reader route — must be last.
         @self.router.get("/{series_name}/{chapter_num}", response_class=HTMLResponse)
@@ -466,6 +473,71 @@ class RipRavenAPI:
             return self.get_reader_html()
 
     # ----- local filesystem helpers ---------------------------------------
+
+    def _resolve_series_name(self, series_name: str) -> str:
+        all_series = self.series_index.list_all()
+        if series_name in all_series:
+            return series_name
+        lower = series_name.lower()
+        for name in all_series:
+            if name.lower() == lower:
+                return name
+        return series_name
+
+    @staticmethod
+    def _scan_chapter_files(chapter_path: Path) -> tuple[List[str], bool, bool]:
+        """Single os.scandir pass over a chapter directory (no per-file stat calls)."""
+        images: List[str] = []
+        has_text = False
+        is_complete = False
+        with os.scandir(chapter_path) as it:
+            for entry in it:
+                name = entry.name
+                if name == COMPLETION_MARKER:
+                    is_complete = True
+                    continue
+                if not entry.is_file():
+                    continue
+                if name == TEXT_FILE:
+                    has_text = True
+                    continue
+                dot = name.rfind('.')
+                if dot != -1 and name[dot:].lower() in IMAGE_EXTENSIONS:
+                    images.append(name)
+        images.sort(key=natural_sort_key)
+        return images, has_text, is_complete
+
+    def series_json_bytes(self) -> bytes:
+        version = self.series_index.version
+        cached = self._series_json_cache
+        if cached is not None and cached[0] == version:
+            return cached[1]
+        # Snapshot keys/items under index lock, then serialize plain dicts
+        # without constructing 14k+ Pydantic models per request.
+        with self.series_index._lock:
+            snapshot = [
+                (series_name, list(chapters_map.items()))
+                for series_name, chapters_map in self.series_index.list_all().items()
+            ]
+        snapshot.sort(key=lambda pair: pair[0])
+        payload = []
+        for series_name, items in snapshot:
+            items.sort(key=lambda pair: natural_sort_key(pair[0]))
+            payload.append({
+                "name": series_name,
+                "chapters": [
+                    {
+                        "name": ch_name,
+                        "is_complete": bool(meta.get("is_complete")),
+                        "page_count": int(meta.get("page_count", 0)),
+                        "last_modified": meta.get("last_modified") or "",
+                    }
+                    for ch_name, meta in items
+                ],
+            })
+        data = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+        self._series_json_cache = (version, data)
+        return data
 
     def scan_series(self) -> List[SeriesInfo]:
         # Reads from the in-memory mirror populated by SeriesIndex; no

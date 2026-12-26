@@ -75,15 +75,20 @@ const UIController = {
     populateSeriesSelect: function(seriesData) {
         if (!this.seriesSelect) return;
 
-        this.seriesSelect.innerHTML = '<option value="">Select a series...</option>';
+        const frag = document.createDocumentFragment();
+        const placeholder = document.createElement('option');
+        placeholder.value = '';
+        placeholder.textContent = 'Select a series...';
+        frag.appendChild(placeholder);
 
         seriesData.forEach(series => {
             const option = document.createElement('option');
             option.value = series.name;
             option.textContent = `${series.name} (${series.chapters.length} chapters)`;
-            this.seriesSelect.appendChild(option);
+            frag.appendChild(option);
         });
 
+        this.seriesSelect.replaceChildren(frag);
         this.updateStatus(`Found ${seriesData.length} series`);
     },
 
@@ -91,16 +96,21 @@ const UIController = {
         if (!this.chapterSelect) return;
 
         this.chapterSelect.disabled = false;
-        this.chapterSelect.innerHTML = '<option value="">Select a chapter...</option>';
+        const frag = document.createDocumentFragment();
+        const placeholder = document.createElement('option');
+        placeholder.value = '';
+        placeholder.textContent = 'Select a chapter...';
+        frag.appendChild(placeholder);
 
         series.chapters.forEach(chapter => {
             const option = document.createElement('option');
             option.value = chapter.name;
             const status = chapter.is_complete ? '✅' : '⚠️';
             option.textContent = `${chapter.name} ${status} (${chapter.page_count} pages)`;
-            this.chapterSelect.appendChild(option);
+            frag.appendChild(option);
         });
 
+        this.chapterSelect.replaceChildren(frag);
         this.updateStatus(`${series.chapters.length} chapters available`);
     },
 

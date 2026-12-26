@@ -39,9 +39,14 @@ class SeriesIndex:
         self.path = Path(data_dir) / "series_index.json"
         self.downloads_dir = Path(downloads_dir)
         self._lock = threading.Lock()
+        self._version = 0
         self._state: dict = self._load_or_build()
 
     # ----- public ---------------------------------------------------------
+
+    @property
+    def version(self) -> int:
+        return self._version
 
     def list_all(self) -> dict:
         return self._state
@@ -71,12 +76,14 @@ class SeriesIndex:
         meta = self._scan_chapter(chapter_path)
         with self._lock:
             self._state.setdefault(series_name, {})[chapter_name] = meta
+            self._version += 1
             self._save_state(self._state)
 
     def rebuild(self) -> dict:
         state = self._scan_downloads()
         with self._lock:
             self._state = state
+            self._version += 1
             self._save_state(self._state)
             return self._state
 

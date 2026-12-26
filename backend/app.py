@@ -6,6 +6,7 @@ from urllib.parse import quote
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 
 from ripraven import create_ripraven_router
@@ -44,6 +45,9 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="Sheggle Backend", version="0.1.0", lifespan=lifespan)
+
+# Compress large JSON payloads like /api/ripraven/series (~1.5 MB -> ~95 KB).
+app.add_middleware(GZipMiddleware, minimum_size=1000)
 
 # Allow the production site and local dev to call the API
 app.add_middleware(

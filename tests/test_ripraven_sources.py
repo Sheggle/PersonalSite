@@ -195,5 +195,37 @@ class TrackingMigrationTests(unittest.IsolatedAsyncioTestCase):
         ])
 
 
+class PerformanceHelperTests(unittest.TestCase):
+    def test_series_json_cache_invalidates_on_update(self):
+        from ripraven.web_reader import RipRavenAPI
+        with tempfile.TemporaryDirectory() as tmp:
+            downloads = Path(tmp) / 'downloads'
+            ch1 = downloads / 'Demo_Series' / 'chapter_1'
+            ch1.mkdir(parents=True)
+            (ch1 / '0.jpg').write_bytes(b'x')
+            (ch1 / 'completed').write_text('')
+
+            api = RipRavenAPI(downloads_dir=downloads)
+            raw1 = api.series_json_bytes()
+            self.assertIs(raw1, api.series_json_bytes())
+            self.assertEqual(json.loads(raw1)[0]['chapters'][0]['name'], 'chapter_1')
+
+            ch0 = downloads / 'Demo_Series' / 'chapter_0'
+            ch0.mkdir()
+            (ch0 / '0.jpg').write_bytes(b'y')
+            (ch0 / 'completed').write_text('')
+            api.series_index.update_chapter('Demo_Series', 'chapter_0', ch0)
+
+            raw2 = api.series_json_bytes()
+            self.assertIsNot(raw1, raw2)
+            self.assertEqual(
+                [c['name'] for c in json.loads(raw2)[0]['chapters']],
+                ['chapter_0', 'chapter_1'],
+            )
+            self.assertEqual(api._resolve_series_name('demo_series'), 'Demo_Series')
+            imgs, has_text, is_complete = api._scan_chapter_files(ch0)
+            self.assertEqual((imgs, has_text, is_complete), (['0.jpg'], False, True))
+
+
 if __name__ == '__main__':
     unittest.main()
