@@ -397,7 +397,7 @@ class RavenScraper:
         if down and len(down) == len(hosts):
             raise SourceUnavailable(f"{', '.join(down)} unreachable")
 
-        save_dir.mkdir(parents=True, exist_ok=True)
+        await asyncio.to_thread(save_dir.mkdir, parents=True, exist_ok=True)
         sem = self._get_image_sem()
 
         # The chapter is lost the moment one page is unfetchable, and when a
@@ -408,6 +408,19 @@ class RavenScraper:
         failures: List[BaseException] = []
         fetched = 0
 
+        def _has_file(path: Path) -> bool:
+            return path.exists() and path.stat().st_size > 0
+
+        def _write_atomic(out_path: Path, data: bytes):
+            # A failed write must not leave a nonempty partial page that
+            # the next pass mistakes for a successfully downloaded image.
+            temporary = out_path.with_name(out_path.name + '.part')
+            try:
+                temporary.write_bytes(data)
+                temporary.replace(out_path)
+            finally:
+                temporary.unlink(missing_ok=True)
+
         async def _download(idx: int, u: str):
             nonlocal fetched
             # Keep the CDN's own filename (0.webp, 1.webp, …): the reader
@@ -415,7 +428,7 @@ class RavenScraper:
             # lets an interrupted chapter resume instead of redownloading.
             name = u.rsplit('/', 1)[-1].split('?')[0] or f"{idx:03d}.jpg"
             out_path = save_dir / name
-            if out_path.exists() and out_path.stat().st_size > 0:
+            if await asyncio.to_thread(_has_file, out_path):
                 return
             if failures:
                 return
@@ -425,14 +438,7 @@ class RavenScraper:
                         return
                     data = await self._fetch_image(u, referer=referer)
                     fetched += 1
-                # A failed write must not leave a nonempty partial page that
-                # the next pass mistakes for a successfully downloaded image.
-                temporary = out_path.with_name(out_path.name + '.part')
-                try:
-                    temporary.write_bytes(data)
-                    temporary.replace(out_path)
-                finally:
-                    temporary.unlink(missing_ok=True)
+                await asyncio.to_thread(_write_atomic, out_path, data)
             except Exception as e:
                 # Every failure lands here, a full disk as much as a dead CDN
                 # node: a chapter missing a page must never be marked complete.

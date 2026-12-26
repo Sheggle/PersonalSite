@@ -200,9 +200,6 @@ const UIController = {
             // Show chapter indicator
             this.showChapterIndicator();
 
-            // Check download status
-            this.checkDownloadStatus();
-
             const totalPages = data.chapters.reduce((sum, ch) => sum + ch.page_count, 0);
             this.updateStatus(`Reading: ${currentSeries} - ${data.chapters.length} chapters (${totalPages} pages total)`);
 

@@ -138,7 +138,7 @@ async def _one_series(scraper: RavenScraper,
         if is_complete(series_name, ch_num):
             continue
         chapter_dir = downloads_dir / series_name / f"chapter_{ch_num}"
-        if chapter_is_shelved(chapter_dir):
+        if await asyncio.to_thread(chapter_is_shelved, chapter_dir):
             continue
         logger.info("📥 fetching %s ch %s", series_name, ch_num)
         # A failed chapter still spends one of the pass's slots, so a series
@@ -158,13 +158,15 @@ async def _one_series(scraper: RavenScraper,
             # costs nothing and must not spend the failure streak. It is what
             # lets a pass walk a long run of chapters on a dead node and reach
             # the ones behind it that a live node still serves.
-            _note_chapter_failure(chapter_dir, describe_exc(e))
+            await asyncio.to_thread(_note_chapter_failure, chapter_dir, describe_exc(e))
+            series_index.note_failure(series_name, ch_num)
             logger.info("🚧 %s ch %s skipped: %s", series_name, ch_num, describe_exc(e))
             shelved += 1
             continue
         except Exception as e:
             reason = describe_exc(e)
-            attempts = _note_chapter_failure(chapter_dir, reason)
+            attempts = await asyncio.to_thread(_note_chapter_failure, chapter_dir, reason)
+            series_index.note_failure(series_name, ch_num)
             logger.warning("🚧 %s ch %s shelved after %d attempt(s): %s",
                            series_name, ch_num, attempts, reason)
             shelved += 1
@@ -172,9 +174,13 @@ async def _one_series(scraper: RavenScraper,
             if in_a_row >= MAX_CONSECUTIVE_CHAPTER_FAILURES:
                 break
             continue
-        (chapter_dir / "completed").write_text(datetime.now().isoformat())
-        (chapter_dir / FAILURE_MARKER).unlink(missing_ok=True)
-        series_index.update_chapter(series_name, f"chapter_{ch_num}", chapter_dir)
+
+        def _mark_complete():
+            (chapter_dir / "completed").write_text(datetime.now().isoformat())
+            (chapter_dir / FAILURE_MARKER).unlink(missing_ok=True)
+            series_index.update_chapter(series_name, f"chapter_{ch_num}", chapter_dir)
+
+        await asyncio.to_thread(_mark_complete)
         logger.info("✅ %s ch %s: %d pages on disk", series_name, ch_num, page_count)
         done += 1
         in_a_row = 0

@@ -206,12 +206,11 @@ class RipRavenAPI:
         return self.downloads_dir / series_name / f"chapter_{chapter_num}"
 
     def _chapter_is_complete(self, series_name: str, chapter_num: str) -> bool:
-        return (self._chapter_dir(series_name, chapter_num) / COMPLETION_MARKER).exists()
+        return self.series_index.is_complete(series_name, chapter_num)
 
     def _chapter_is_shelved(self, series_name: str, chapter_num: str) -> bool:
         """A chapter the worker failed to download and has parked for now."""
-        from .worker import read_chapter_failure
-        return bool(read_chapter_failure(self._chapter_dir(series_name, chapter_num)))
+        return self.series_index.is_shelved(series_name, chapter_num)
 
     def _chapter_status(self, series_name: str, chapter_num: str) -> dict:
         d = self._chapter_dir(series_name, chapter_num)
@@ -416,7 +415,7 @@ class RipRavenAPI:
             "/infinite-chapters/{series_name}/{current_chapter}",
             response_model=InfiniteChaptersResponse,
         )
-        async def get_infinite_chapters(series_name: str, current_chapter: str):
+        def get_infinite_chapters(series_name: str, current_chapter: str):
             chapters_data: list[InfiniteChapterData] = []
             total_pages = 0
             download_status: dict[str, str] = {}
@@ -455,7 +454,7 @@ class RipRavenAPI:
             )
 
         @self.router.get("/image/{series_name}/{chapter_name}/{image_name}")
-        async def serve_image(series_name: str, chapter_name: str, image_name: str):
+        def serve_image(series_name: str, chapter_name: str, image_name: str):
             image_path = self.downloads_dir / series_name / chapter_name / image_name
             if not image_path.exists():
                 raise HTTPException(status_code=404, detail="Image not found")
@@ -489,6 +488,14 @@ class RipRavenAPI:
         return series_list
 
     def get_available_chapters(self, series_name: str) -> List[str]:
+        indexed = self.series_index.list_all().get(series_name)
+        if indexed is not None:
+            chapters = [
+                ch_name for ch_name, meta in indexed.items()
+                if ch_name.startswith('chapter_') and int(meta.get("page_count", 0)) > 0
+            ]
+            chapters.sort(key=natural_sort_key)
+            return chapters
         series_dir = self.downloads_dir / series_name
         if not series_dir.exists():
             return []

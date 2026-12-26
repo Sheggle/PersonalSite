@@ -19,6 +19,7 @@ series is re-uploaded.
 import json
 import logging
 import os
+import threading
 from datetime import datetime
 from pathlib import Path
 from typing import Optional
@@ -28,6 +29,7 @@ logger = logging.getLogger(__name__)
 
 IMAGE_EXTENSIONS = {'.jpg', '.jpeg', '.png', '.gif', '.bmp', '.webp'}
 COMPLETION_MARKER = "completed"
+FAILURE_MARKER = "failed"
 # A novel chapter is one HTML fragment instead of page images.
 TEXT_FILE = "text.html"
 
@@ -36,6 +38,7 @@ class SeriesIndex:
     def __init__(self, data_dir: str | Path, downloads_dir: str | Path):
         self.path = Path(data_dir) / "series_index.json"
         self.downloads_dir = Path(downloads_dir)
+        self._lock = threading.Lock()
         self._state: dict = self._load_or_build()
 
     # ----- public ---------------------------------------------------------
@@ -50,15 +53,32 @@ class SeriesIndex:
         meta = self.chapter_meta(series_name, f"chapter_{chapter_num}")
         return bool(meta and meta.get("is_complete"))
 
+    def is_shelved(self, series_name: str, chapter_num: str) -> bool:
+        meta = self.chapter_meta(series_name, f"chapter_{chapter_num}")
+        return bool(meta and meta.get("has_failure") and not meta.get("is_complete"))
+
+    def note_failure(self, series_name: str, chapter_num: str):
+        with self._lock:
+            chapters = self._state.setdefault(series_name, {})
+            meta = chapters.setdefault(f"chapter_{chapter_num}", {
+                "is_complete": False,
+                "page_count": 0,
+                "last_modified": datetime.now().isoformat(),
+            })
+            meta["has_failure"] = True
+
     def update_chapter(self, series_name: str, chapter_name: str, chapter_path: Path):
         meta = self._scan_chapter(chapter_path)
-        self._state.setdefault(series_name, {})[chapter_name] = meta
-        self._save()
+        with self._lock:
+            self._state.setdefault(series_name, {})[chapter_name] = meta
+            self._save_state(self._state)
 
     def rebuild(self) -> dict:
-        self._state = self._scan_downloads()
-        self._save()
-        return self._state
+        state = self._scan_downloads()
+        with self._lock:
+            self._state = state
+            self._save_state(self._state)
+            return self._state
 
     # ----- internals ------------------------------------------------------
 
@@ -96,11 +116,15 @@ class SeriesIndex:
     def _scan_chapter(chapter_path: Path) -> dict:
         page_count = 0
         is_complete = False
+        has_failure = False
         with os.scandir(chapter_path) as it:
             for entry in it:
                 name = entry.name
                 if name == COMPLETION_MARKER:
                     is_complete = True
+                    continue
+                if name == FAILURE_MARKER:
+                    has_failure = True
                     continue
                 # `entry.is_file()` uses d_type from getdents; no extra stat.
                 if not entry.is_file():
@@ -118,6 +142,7 @@ class SeriesIndex:
             last_modified = datetime.now().isoformat()
         return {
             "is_complete": is_complete,
+            "has_failure": has_failure,
             "page_count": page_count,
             "last_modified": last_modified,
         }
