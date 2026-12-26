@@ -326,7 +326,7 @@
           recent.forEach((entry) => {
             const chapterStr = String(entry.chapter).replace('chapter_', '');
             const chapterNum = parseFloat(chapterStr);
-            if (!Number.isFinite(chapterNum) || chapterNum <= 0) {
+            if (!Number.isFinite(chapterNum) || chapterNum < 0) {
               return;
             }
             // Keep as string to preserve fractional notation (1.1, 1.2, etc.)
@@ -339,7 +339,7 @@
           recentsRow.innerHTML = '';
           const topRecent = recent.slice(0, 5).filter(entry => {
             const ch = parseFloat(String(entry.chapter).replace('chapter_', ''));
-            return Number.isFinite(ch) && ch > 0;
+            return Number.isFinite(ch) && ch >= 0;
           });
           if (topRecent.length > 0) {
             recentsSection.style.display = '';
@@ -402,7 +402,7 @@
             item.chapters.forEach((chapter) => {
               const chapterStr = String(chapter.name).replace('chapter_', '');
               const chapterNum = parseFloat(chapterStr);
-              if (!Number.isFinite(chapterNum) || chapterNum <= 0) {
+              if (!Number.isFinite(chapterNum) || chapterNum < 0) {
                 return;
               }
               const option = document.createElement('option');

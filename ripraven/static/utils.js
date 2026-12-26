@@ -40,9 +40,9 @@ const UrlUtils = {
             return null;
         }
 
-        // Parse as float to handle fractional chapters (1.1, 1.2, etc.)
+        // Parse as float to handle fractional chapters (1.1, 1.2, etc.) and chapter 0
         const chapterNum = parseFloat(chapterParam);
-        if (!Number.isFinite(chapterNum) || chapterNum <= 0) {
+        if (!Number.isFinite(chapterNum) || chapterNum < 0) {
             return null;
         }
 
@@ -106,9 +106,9 @@ function parseChapterNumber(chapterName) {
     if (!chapterName) return null;
     // Remove 'chapter_' prefix and return as string
     const chapterNum = String(chapterName).replace('chapter_', '');
-    // Validate it's a valid number (integer or decimal)
+    // Validate it's a valid number (integer or decimal, including chapter 0)
     const parsed = parseFloat(chapterNum);
-    return Number.isFinite(parsed) && parsed > 0 ? chapterNum : null;
+    return Number.isFinite(parsed) && parsed >= 0 ? chapterNum : null;
 }
 
 // Export utilities for global access

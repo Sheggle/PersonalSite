@@ -45,11 +45,12 @@ const NavigationManager = {
         if (encodedSeries) {
             targetPath += `/${encodedSeries}`;
         }
-        if (seriesName && chapterNum) {
+        const hasChapter = chapterNum !== null && chapterNum !== undefined && chapterNum !== '';
+        if (seriesName && hasChapter) {
             targetPath += `?chapter=${chapterNum}`;
         }
 
-        const state = (seriesName && chapterNum) ? { series: seriesName, chapter: chapterNum } : {};
+        const state = (seriesName && hasChapter) ? { series: seriesName, chapter: chapterNum } : {};
 
         if (method === 'push') {
             history.pushState(state, '', targetPath);
@@ -64,7 +65,8 @@ const NavigationManager = {
      * Update document title based on current series/chapter
      */
     updateDocumentTitle: function(seriesName, chapterNum) {
-        if (seriesName && chapterNum) {
+        const hasChapter = chapterNum !== null && chapterNum !== undefined && chapterNum !== '';
+        if (seriesName && hasChapter) {
             document.title = `${seriesName} · Chapter ${chapterNum} | RipRaven`;
         } else {
             document.title = 'RipRaven Comic Reader';

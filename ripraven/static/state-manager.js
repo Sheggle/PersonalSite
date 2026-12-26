@@ -102,16 +102,16 @@ const StateManager = {
 
     // Navigation Management
     scheduleNavigation: function(seriesName, chapterNum, options = {}) {
-        if (!seriesName || !chapterNum) {
+        if (!seriesName || chapterNum === null || chapterNum === undefined || chapterNum === '') {
             console.warn('[StateManager] Invalid navigation request:', seriesName, chapterNum);
             return;
         }
 
-        // Keep chapter as string to support fractional chapters (1.1, 1.2, etc.)
+        // Keep chapter as string to support fractional chapters (1.1, 1.2, etc.) and chapter 0
         const chapterStr = String(chapterNum);
         // Validate it's a valid number
         const parsed = parseFloat(chapterStr);
-        if (!Number.isFinite(parsed) || parsed <= 0) {
+        if (!Number.isFinite(parsed) || parsed < 0) {
             console.warn('[StateManager] Invalid chapter number:', chapterNum);
             return;
         }

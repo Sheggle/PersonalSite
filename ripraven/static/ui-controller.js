@@ -141,7 +141,7 @@ const UIController = {
 
         // Update URL when chapter is manually selected
         const chapterNum = window.RipRaven.parseChapterNumber(chapterName);
-        if (chapterNum && window.RipRaven.NavigationManager) {
+        if (chapterNum !== null && window.RipRaven.NavigationManager) {
             let method = 'push';
             const historyMode = window.RipRaven.NavigationManager.getHistoryMode();
             if (historyMode === 'replace') {
@@ -247,9 +247,9 @@ const UIController = {
     },
 
     loadRecentChapter: function(seriesName, chapterNum) {
-        // Validate chapter number (can be integer or fractional like "1.1")
+        // Validate chapter number (can be integer, 0, or fractional like "1.1")
         const parsed = parseFloat(chapterNum);
-        if (!Number.isFinite(parsed) || parsed <= 0) {
+        if (!Number.isFinite(parsed) || parsed < 0) {
             console.warn('[UIController] Unable to parse chapter number:', chapterNum);
             return;
         }

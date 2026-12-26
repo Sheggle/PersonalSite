@@ -100,12 +100,14 @@ class MgekoPageTests(unittest.TestCase):
           <li data-chapterno="4"><a href="/reader/en/foo-chapter-66-1-eng-li/"><strong class="chapter-title"> 66-1-eng-li </strong></a></li>
           <li data-chapterno="3"><a href="/reader/en/foo-chapter-17-fixed-eng-li/"><strong class="chapter-title"> 17.fixed-eng-li </strong></a></li>
           <li data-chapterno="2"><a href="/reader/en/foo-chapter-17-eng-li/"><strong class="chapter-title"> 17-eng-li </strong></a></li>
-          <li data-chapterno="1"><a href="/reader/en/foo-chapter-0-eng-li/"><strong class="chapter-title"> 0-eng-li </strong></a></li>
+          <li data-chapterno="1"><a href="/reader/en/foo-chapter-01-eng-li/"><strong class="chapter-title"> 01-eng-li </strong></a></li>
+          <li data-chapterno="0"><a href="/reader/en/foo-chapter-0-eng-li/"><strong class="chapter-title"> 0-eng-li </strong></a></li>
         </ul>
         '''
         self.assertEqual(parse_mgeko_chapter_list(page), [
             {'number': '66.1', 'url': 'https://www.mgeko.cc/reader/en/foo-chapter-66-1-eng-li/'},
             {'number': '17', 'url': 'https://www.mgeko.cc/reader/en/foo-chapter-17-fixed-eng-li/'},
+            {'number': '1', 'url': 'https://www.mgeko.cc/reader/en/foo-chapter-01-eng-li/'},
             {'number': '0', 'url': 'https://www.mgeko.cc/reader/en/foo-chapter-0-eng-li/'},
         ])
 

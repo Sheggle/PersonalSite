@@ -215,7 +215,8 @@ def parse_mgeko_chapter_list(html: str) -> List[dict]:
         num_m = MGEKO_NUM_RE.match(title_m.group(1).strip())
         if not num_m:
             continue
-        num = f"{num_m.group(1)}.{num_m.group(2)}" if num_m.group(2) else num_m.group(1)
+        major = str(int(num_m.group(1)))
+        num = f"{major}.{num_m.group(2)}" if num_m.group(2) else major
         if num in seen:
             continue
         seen.add(num)
