@@ -23,6 +23,9 @@ const ChapterRenderer = {
     comicContainer: null,
     chapterObserver: null,
     isInitialSetup: false,
+    initialSetupTimer: null,
+    scrollHandler: null,
+    renderGeneration: 0,
     chapterBoundaries: [],
     isLoadingNextChapters: false,
     lastFrontierCheck: 0,           // Timestamp of last frontier API call
@@ -37,7 +40,7 @@ const ChapterRenderer = {
     },
 
     /**
-     * Setup intersection observer for scroll tracking
+     * Setup intersection observer and near-bottom scroll fallback
      */
     setupScrollTracking: function() {
         this.chapterObserver = new IntersectionObserver((entries) => {
@@ -50,7 +53,7 @@ const ChapterRenderer = {
                 // Keep as string to support fractional chapters (1.1, 1.2, etc.)
                 const chapterNum = entry.target.dataset.chapterNum;
 
-                if (entry.isIntersecting && chapterNum) {
+                if (entry.isIntersecting && chapterNum !== undefined && chapterNum !== '') {
                     const chapterName = `chapter_${chapterNum}`;
 
                     // Notify state manager about chapter change
@@ -81,6 +84,25 @@ const ChapterRenderer = {
             rootMargin: '-20% 0px -70% 0px', // Trigger when chapter is 20% down from top
             threshold: 0
         });
+
+        // Near-bottom scroll fallback so short chapters or missed observer
+        // transitions still trigger infinite scroll reliably.
+        this.scrollHandler = () => {
+            if (this.isInitialSetup || this.isLoadingNextChapters) {
+                return;
+            }
+            if (window.scrollY <= 0) {
+                return;
+            }
+            const remaining = document.documentElement.scrollHeight - (window.scrollY + window.innerHeight);
+            if (remaining <= 1500 && window.RipRaven.StateManager) {
+                const maxLoaded = window.RipRaven.StateManager.maxLoadedChapter;
+                if (maxLoaded !== null && maxLoaded !== undefined) {
+                    this.checkForNewContent(maxLoaded);
+                }
+            }
+        };
+        window.addEventListener('scroll', this.scrollHandler, { passive: true });
     },
 
     /**
@@ -120,11 +142,26 @@ const ChapterRenderer = {
     renderInfiniteChapters: function(chaptersData) {
         // Set initial setup flag to prevent intersection observer updates during DOM insertion
         this.isInitialSetup = true;
+        if (this.initialSetupTimer) {
+            clearTimeout(this.initialSetupTimer);
+            this.initialSetupTimer = null;
+        }
+        // Reset per-navigation infinite-scroll state so picking an earlier
+        // chapter or switching series never inherits a stale maxLoadedChapter
+        // or frontier cooldown from the previous chapter.
+        this.renderGeneration += 1;
+        this.isLoadingNextChapters = false;
+        this.lastFrontierCheck = 0;
+
+        if (this.chapterObserver) {
+            this.chapterObserver.disconnect();
+        }
 
         this.comicContainer.innerHTML = '';
         this.chapterBoundaries = []; // Keep for backward compatibility
+        window.scrollTo(0, 0);
 
-        let highestChapterInBatch = window.RipRaven.StateManager ? window.RipRaven.StateManager.maxLoadedChapter || null : null;
+        let highestChapterInBatch = null;
 
         chaptersData.forEach((chapter, chapterIndex) => {
             // Add chapter divider (except for first chapter)
@@ -170,8 +207,9 @@ const ChapterRenderer = {
         }
 
         // Enable intersection observer updates after DOM has settled
-        setTimeout(() => {
+        this.initialSetupTimer = setTimeout(() => {
             this.isInitialSetup = false;
+            this.initialSetupTimer = null;
         }, 500); // Wait 500ms for DOM to settle
 
         // Force layout calculation for accurate boundaries (keep for compatibility)
@@ -289,7 +327,7 @@ const ChapterRenderer = {
 
         // At the frontier (viewing last loaded chapter), apply a cooldown
         // to prevent excessive API calls and background download attempts
-        const currentMax = window.RipRaven.StateManager.maxLoadedChapter || null;
+        const currentMax = window.RipRaven.StateManager.maxLoadedChapter ?? null;
         if (currentMax !== null && compareChapterNumbers(chapterNum, currentMax) >= 0) {
             const now = Date.now();
             if (now - this.lastFrontierCheck < this.frontierCooldownMs) {
@@ -298,10 +336,14 @@ const ChapterRenderer = {
             this.lastFrontierCheck = now;
         }
 
+        const gen = this.renderGeneration;
         this.isLoadingNextChapters = true;
 
         try {
             const newData = await window.RipRaven.APIClient.loadInfiniteChapters(currentSeries, chapterNum);
+            if (gen !== this.renderGeneration) {
+                return;
+            }
 
             // Use comparison function for fractional chapters
             const chaptersToAppend = newData.chapters.filter(ch =>
@@ -316,7 +358,9 @@ const ChapterRenderer = {
         } catch (error) {
             console.error('Error checking for new content:', error);
         } finally {
-            this.isLoadingNextChapters = false;
+            if (gen === this.renderGeneration) {
+                this.isLoadingNextChapters = false;
+            }
         }
     },
 
@@ -379,9 +423,17 @@ const ChapterRenderer = {
      * Cleanup - stop observers and reset state
      */
     cleanup: function() {
+        if (this.initialSetupTimer) {
+            clearTimeout(this.initialSetupTimer);
+            this.initialSetupTimer = null;
+        }
         if (this.chapterObserver) {
             this.chapterObserver.disconnect();
             this.chapterObserver = null;
+        }
+        if (this.scrollHandler) {
+            window.removeEventListener('scroll', this.scrollHandler);
+            this.scrollHandler = null;
         }
     }
 };
