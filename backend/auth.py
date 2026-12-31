@@ -3,7 +3,14 @@
 Every request under a PROTECTED_PREFIXES path needs a session cookie issued
 after a Google login by ALLOWED_EMAIL. Pages redirect to the login, API calls
 get 401. Without OAuth configuration the gate fails closed (503).
+
+The iOS app signs in through the system browser: it opens /app with a PKCE
+challenge, gets a one-time code back on its newyears:// scheme, and trades
+code + verifier at /app/token for a session token, which it sends as the
+ordinary session cookie.
 """
+import base64
+import hashlib
 import os
 import secrets
 import time
@@ -11,8 +18,9 @@ from urllib.parse import urlencode
 
 import httpx
 import jwt
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, RedirectResponse
+from pydantic import BaseModel
 
 CLIENT_ID = os.environ.get("GOOGLE_OAUTH_CLIENT_ID", "")
 CLIENT_SECRET = os.environ.get("GOOGLE_OAUTH_CLIENT_SECRET", "")
@@ -24,6 +32,8 @@ PROTECTED_PREFIXES = ("/ripraven", "/api/ripraven", "/rip_raven.html")
 SESSION_COOKIE = "sheggle_session"
 STATE_COOKIE = "sheggle_oauth_state"
 SESSION_DAYS = 90
+APP_CALLBACK = "newyears://signed-in"
+APP_CODE_SECONDS = 60
 
 router = APIRouter()
 
@@ -42,6 +52,11 @@ def session_email(request: Request) -> str | None:
         return None
     email = str(claims.get("email", "")).lower()
     return email if email == ALLOWED_EMAIL else None
+
+
+def _new_session(email: str) -> str:
+    return jwt.encode({"email": email, "exp": int(time.time()) + SESSION_DAYS * 86400},
+                      SESSION_SECRET, algorithm="HS256")
 
 
 def _is_protected(path: str) -> bool:
@@ -118,10 +133,8 @@ async def callback(request: Request, code: str | None = None, state: str | None 
             or email != ALLOWED_EMAIL):
         raise HTTPException(403, "This account has no access")
 
-    session = jwt.encode({"email": email, "exp": int(time.time()) + SESSION_DAYS * 86400},
-                         SESSION_SECRET, algorithm="HS256")
     resp = RedirectResponse(_safe_next(next_url), status_code=302)
-    resp.set_cookie(SESSION_COOKIE, session, max_age=SESSION_DAYS * 86400,
+    resp.set_cookie(SESSION_COOKIE, _new_session(email), max_age=SESSION_DAYS * 86400,
                     httponly=True, secure=True, samesite="lax", path="/")
     resp.delete_cookie(STATE_COOKIE, path="/api/auth")
     return resp
@@ -132,3 +145,35 @@ def logout():
     resp = RedirectResponse("/", status_code=302)
     resp.delete_cookie(SESSION_COOKIE, path="/")
     return resp
+
+
+# Outstanding app sign-ins: code -> (challenge, expiry). In memory: the site
+# runs as one process, and after a restart the app just signs in again.
+_app_codes: dict[str, tuple[str, float]] = {}
+
+
+@router.get("/app")
+def app_login(request: Request, challenge: str = Query(pattern=r"^[A-Za-z0-9_-]{43}$")):
+    if not session_email(request):
+        here = f"{request.url.path}?{urlencode({'challenge': challenge})}"
+        return RedirectResponse(f"/api/auth/login?{urlencode({'next': here})}", status_code=302)
+    code = secrets.token_urlsafe(32)
+    _app_codes[code] = (challenge, time.time() + APP_CODE_SECONDS)
+    # Only the code crosses the custom scheme, which any app may claim. It is
+    # worthless without the verifier that never left the app that started this.
+    return RedirectResponse(f"{APP_CALLBACK}?{urlencode({'code': code})}", status_code=302,
+                            headers={"Cache-Control": "no-store"})
+
+
+class AppCode(BaseModel):
+    code: str
+    verifier: str
+
+
+@router.post("/app/token")
+def app_token(body: AppCode):
+    challenge, expires = _app_codes.pop(body.code, ("", 0.0))
+    digest = hashlib.sha256(body.verifier.encode()).digest()
+    if time.time() > expires or base64.urlsafe_b64encode(digest).rstrip(b"=").decode() != challenge:
+        raise HTTPException(400, "Login expired or invalid, try again")
+    return JSONResponse({"token": _new_session(ALLOWED_EMAIL)}, headers={"Cache-Control": "no-store"})

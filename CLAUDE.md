@@ -11,6 +11,7 @@ RipRaven is the only thing the site serves; `/` returns 404.
 ## Key Routes
 - `/api/ripraven/` — Manga reader API (auth: Google login, see below)
 - `/api/auth/login|callback|logout` — Google sign-in for RipRaven
+- `/api/auth/app`, `/api/auth/app/token` — sign-in for the iOS app (one-time code + PKCE, see `backend/auth.py`)
 - `/api/health` — Health check
 
 ## RipRaven sign-in
